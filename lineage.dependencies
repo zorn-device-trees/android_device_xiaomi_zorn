@@ -1,6 +1,14 @@
 [
   {
-    "repository": "android_device_xiaomi_sm8650-common",
-    "target_path": "device/xiaomi/sm8650-common"
+    "repository": "android_kernel_xiaomi_sm8650",
+    "target_path": "kernel/xiaomi/sm8650"
+  },
+  {
+    "repository": "android_kernel_xiaomi_sm8650-devicetrees",
+    "target_path": "kernel/xiaomi/sm8650-devicetrees"
+  },
+  {
+    "repository": "android_kernel_xiaomi_sm8650-modules",
+    "target_path": "kernel/xiaomi/sm8650-modules"
   }
 ]

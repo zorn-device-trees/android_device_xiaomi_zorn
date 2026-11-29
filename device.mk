@@ -50,8 +50,8 @@ PRODUCT_COPY_FILES += \
 PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH)
 
-# Inherit from the common OEM chipset makefile.
-$(call inherit-product, device/xiaomi/sm8650-common/common.mk)
+# Pineapple platform configuration
+$(call inherit-product, device/xiaomi/zorn/pineapple.mk)
 
 # Vibrator
 PRODUCT_COPY_FILES += \
