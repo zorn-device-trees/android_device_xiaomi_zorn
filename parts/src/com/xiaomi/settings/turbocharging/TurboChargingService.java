@@ -13,12 +13,13 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.BatteryManager;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
 
+import com.android.internal.os.BackgroundThread;
 import com.xiaomi.settings.R;
 import com.xiaomi.settings.utils.FileUtils;
 
@@ -32,7 +33,7 @@ import com.xiaomi.settings.utils.FileUtils;
  * enforced, it writes back the limit the thermal daemon last set and leaves it alone
  * until the battery cools by HYSTERESIS. The ADSP's own JEITA protection is not affected.
  *
- * Polling runs on its own thread, since every poll does sysfs I/O. It uses uptime-based
+ * Polling runs on a background thread, since every poll does sysfs I/O. It uses uptime-based
  * delays, so it pauses while the system is suspended; mi_thermald is frozen then too, so
  * the limit cannot be lowered behind our back until both resume.
  */
@@ -56,8 +57,11 @@ public class TurboChargingService extends Service
     /** Updated by battery and preference callbacks on the main thread. */
     static volatile boolean sHot;
 
-    private HandlerThread mPollThread;
-    private Handler mPollHandler;
+    // Serialize shutdown and recovery even if Android immediately recreates this service.
+    private final Handler mPollHandler = new Handler(BackgroundThread.get().getLooper());
+    // Boot-scoped rollback data is written on the polling thread before changing sysfs.
+    private SharedPreferences mRollback;
+    private int mBootCount;
     private SharedPreferences mPrefs;
 
     private boolean mPlugged;
@@ -66,10 +70,6 @@ public class TurboChargingService extends Service
     // Bumped on every start/stop so a poll already in flight cannot keep the loop alive.
     private volatile int mPollGeneration;
     private boolean mSportModeSet;
-    // Last limit mi_thermald set before we raised it, or -1. Polling thread only.
-    private long mThermalFcc = -1;
-    // What the node read back as after our last write, or -1. Polling thread only.
-    private long mOwnFcc = -1;
 
     private final BroadcastReceiver mBatteryReceiver = new BroadcastReceiver() {
         @Override
@@ -83,9 +83,9 @@ public class TurboChargingService extends Service
     @Override
     public void onCreate() {
         super.onCreate();
-        mPollThread = new HandlerThread("TurboChargingPoll");
-        mPollThread.start();
-        mPollHandler = new Handler(mPollThread.getLooper());
+        mRollback = getSharedPreferences("charge_current_rollback", MODE_PRIVATE);
+        mBootCount = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        mPollHandler.post(() -> restoreWhenIdle(0));
 
         // The node may still be set from a previous run of this service that was killed
         // without cleaning up, so start from a known state.
@@ -104,11 +104,13 @@ public class TurboChargingService extends Service
 
     @Override
     public void onDestroy() {
-        stopPolling();
+        // Invalidate delayed polls and retry callbacks belonging to this instance.
+        ++mPollGeneration;
+        mPollHandler.removeCallbacksAndMessages(null);
+        mPollHandler.post(this::restoreThermalLimit);
         setSportMode(false);
         unregisterReceiver(mBatteryReceiver);
         mPrefs.unregisterOnSharedPreferenceChangeListener(this);
-        mPollThread.quitSafely();
         super.onDestroy();
     }
 
@@ -168,32 +170,65 @@ public class TurboChargingService extends Service
     private void enforceFloor() {
         long floor = getFloor(this, mPrefs);
         long current = FileUtils.readLong(FCC_NODE, -1);
-        if (current >= 0 && current < floor) {
-            // The charger clamps the node to its own ceiling, which can be below the floor,
-            // so the value may be what our last write turned into. Only a different value
-            // came from mi_thermald; remember it so it can be put back when we stop.
-            if (current != mOwnFcc) {
-                mThermalFcc = current;
+        if (current < 0 || mBootCount < 0) return;
+
+        boolean owned = ownsCurrent(current);
+        if (owned && floor != mRollback.getLong("floor", -1)) {
+            // First release the old override. Its rollback stays valid even if the
+            // process dies before the new floor is applied on the next poll.
+            restoreThermalLimit();
+            return;
+        }
+        if (current >= floor) {
+            if (!owned && mRollback.contains("boot")) mRollback.edit().clear().commit();
+            return;
+        }
+
+        long baseline = owned ? mRollback.getLong("baseline", current) : current;
+        // A pending write has no readback yet. If power management clamps the floor,
+        // keep retrying while preserving the original thermal limit.
+        if (!owned && !mRollback.edit().putInt("boot", mBootCount)
+                .putLong("baseline", baseline).putLong("floor", floor)
+                .remove("applied").commit()) return;
+        if (FileUtils.writeLine(FCC_NODE, String.valueOf(floor))) {
+            long applied = FileUtils.readLong(FCC_NODE, -1);
+            if (applied >= 0 && applied != mRollback.getLong("applied", -1)) {
+                mRollback.edit().putLong("applied", applied).commit();
             }
-            FileUtils.writeLine(FCC_NODE, String.valueOf(floor));
-            mOwnFcc = FileUtils.readLong(FCC_NODE, -1);
         }
     }
 
-    /**
-     * Puts back the limit mi_thermald last set before we raised it. mi_thermald only writes
-     * when its own target changes, so if we simply stopped writing, the raised floor would
-     * stay in effect even after the battery got hot. Runs on the polling thread.
-     */
-    private void restoreThermalLimit() {
-        mOwnFcc = -1;
-        if (mThermalFcc < 0) return;
-        long current = FileUtils.readLong(FCC_NODE, -1);
-        if (current < 0 || current > mThermalFcc) {
-            Log.i(TAG, "Restoring thermal limit " + mThermalFcc);
-            FileUtils.writeLine(FCC_NODE, String.valueOf(mThermalFcc));
+    private boolean ownsCurrent(long current) {
+        if (mBootCount < 0 || mRollback.getInt("boot", -1) != mBootCount) return false;
+        long applied = mRollback.getLong("applied", -1);
+        if (applied >= 0) return current == applied;
+        // A process death can interrupt the write/readback pair. The charger can clamp
+        // the requested floor; only consider a rollback that lowers the present limit.
+        return current > mRollback.getLong("baseline", current)
+                && current <= mRollback.getLong("floor", -1);
+    }
+
+    private boolean restoreThermalLimit() {
+        if (!mRollback.contains("boot")) return true;
+        if (mBootCount < 0) return false;
+        if (mRollback.getInt("boot", -1) == mBootCount) {
+            long current = FileUtils.readLong(FCC_NODE, -1);
+            if (current < 0) return false;
+            long baseline = mRollback.getLong("baseline", current);
+            if (current > baseline && ownsCurrent(current)) {
+                Log.i(TAG, "Restoring thermal limit " + baseline);
+                if (!FileUtils.writeLine(FCC_NODE, String.valueOf(baseline))) return false;
+                long restored = FileUtils.readLong(FCC_NODE, -1);
+                if (restored < 0 || restored > baseline) return false;
+            }
         }
-        mThermalFcc = -1;
+        return mRollback.edit().clear().commit();
+    }
+
+    private void restoreWhenIdle(int generation) {
+        if (generation == mPollGeneration && !restoreThermalLimit()) {
+            mPollHandler.postDelayed(() -> restoreWhenIdle(generation), POLL_INTERVAL_MS);
+        }
     }
 
     private void startPolling() {
@@ -214,10 +249,8 @@ public class TurboChargingService extends Service
         if (!mPolling) return;
         Log.i(TAG, "Stopped enforcing floor");
         mPolling = false;
-        mPollGeneration++;
-        mPollHandler.removeCallbacksAndMessages(null);
-        // Restore immediately after any in-flight write, before the next charging session.
-        mPollHandler.postAtFrontOfQueue(this::restoreThermalLimit);
+        final int generation = ++mPollGeneration;
+        mPollHandler.post(() -> restoreWhenIdle(generation));
     }
 
     private void setSportMode(boolean enabled) {

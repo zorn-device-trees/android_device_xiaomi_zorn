@@ -11,10 +11,13 @@
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
 #include <display/drm/mi_disp.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 
-#include "SensorNotifierUtils.h"
+#include "DisplayEvent.h"
+
+#include <bitset>
 
 static const std::string kDispFeatureDevice = "/dev/mi_display/disp_feature";
 
@@ -67,6 +70,7 @@ void AodNotifier::notify() {
             android::base::unique_fd(open(kDispFeatureDevice.c_str(), O_RDWR));
     if (disp_fd_.get() == -1) {
         LOG(ERROR) << "failed to open " << kDispFeatureDevice;
+        return;
     }
 
     // Register for power events
@@ -74,35 +78,18 @@ void AodNotifier::notify() {
     req.base.flag = 0;
     req.base.disp_id = MI_DISP_PRIMARY;
     req.type = MI_DISP_EVENT_POWER;
-    ioctl(disp_fd_.get(), MI_DISP_IOCTL_REGISTER_EVENT, &req);
+    if (ioctl(disp_fd_.get(), MI_DISP_IOCTL_REGISTER_EVENT, &req) < 0) {
+        PLOG(ERROR) << "Failed to register power event";
+        return;
+    }
 
-    struct pollfd dispEventPoll = {
-            .fd = disp_fd_.get(),
-            .events = POLLIN,
-            .revents = 0,
-    };
+    std::vector<pollfd> fds = {{disp_fd_.get(), POLLIN, 0}, {mStopFd.get(), POLLIN, 0}};
+    while (waitForEvent(fds)) {
+        auto value = xiaomi::readDisplayEvent(disp_fd_.get(), MI_DISP_EVENT_POWER);
+        if (!value) return;
+        LOG(VERBOSE) << "received data: " << std::bitset<8>(*value);
 
-    while (mActive) {
-        int rc = poll(&dispEventPoll, 1, -1);
-        if (rc < 0) {
-            LOG(ERROR) << "failed to poll " << kDispFeatureDevice << ", err: " << rc;
-            continue;
-        }
-
-        std::shared_ptr<disp_event_resp> response = parseDispEvent(disp_fd_.get());
-        if (response == nullptr) {
-            continue;
-        }
-
-        if (response->base.type != MI_DISP_EVENT_POWER) {
-            LOG(ERROR) << "unexpected display event: " << response->base.type;
-            continue;
-        }
-
-        int value = response->data[0];
-        LOG(VERBOSE) << "received data: " << std::bitset<8>(value);
-
-        switch (response->data[0]) {
+        switch (*value) {
             case MI_DISP_POWER_LP1:
                 FALLTHROUGH_INTENDED;
             case MI_DISP_POWER_LP2: {

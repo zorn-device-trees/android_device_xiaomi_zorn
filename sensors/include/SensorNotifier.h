@@ -7,7 +7,10 @@
 #pragma once
 
 #include <android/frameworks/sensorservice/1.0/ISensorManager.h>
+#include <android-base/unique_fd.h>
+#include <poll.h>
 #include <thread>
+#include <vector>
 
 using android::sp;
 using android::frameworks::sensorservice::V1_0::IEventQueue;
@@ -29,7 +32,9 @@ class SensorNotifier {
 
     sp<IEventQueue> mQueue;
     int32_t mSensorHandle = -1;
-    bool mActive = false;
+    // The last pollfd is always mStopFd.
+    bool waitForEvent(std::vector<pollfd>& fds);
+    android::base::unique_fd mStopFd;
 
   private:
     sp<ISensorManager> mManager;

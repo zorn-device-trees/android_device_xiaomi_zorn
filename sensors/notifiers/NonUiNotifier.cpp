@@ -11,6 +11,7 @@
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
 #include <linux/xiaomi_touch.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 
@@ -81,45 +82,40 @@ void NonUiNotifier::notify() {
 
     if (pollfds.empty()) {
         LOG(ERROR) << "no touch gesture nodes found";
-        mActive = false;
         return;
     }
 
     // A newly created event queue has no enabled sensors.
     bool sensorEnabled = false;
-    while (mActive) {
-        int rc = poll(pollfds.data(), pollfds.size(), -1);
-        if (rc < 0) {
-            LOG(ERROR) << "failed to poll, err: " << rc;
-            continue;
-        }
-
+    const size_t gestureCount = pollfds.size();
+    pollfds.push_back({mStopFd.get(), POLLIN, 0});
+    while (true) {
+        // Read once before polling to pick up gestures enabled before startup.
         bool enabled = false;
-        for (const auto& pfd : pollfds) {
+        for (size_t i = 0; i < gestureCount; ++i) {
             // Reading acknowledges POLLPRI, even if another gesture is already enabled.
-            if (readBool(pfd.fd)) {
+            if (readBool(pollfds[i].fd)) {
                 enabled = true;
             }
         }
-        if (enabled == sensorEnabled) {
-            continue;
+        if (enabled != sensorEnabled) {
+            Return<Result> res = enabled
+                    ? mQueue->enableSensor(mSensorHandle, 20000 /* sample period */, 0 /* latency */)
+                    : mQueue->disableSensor(mSensorHandle);
+            if (!res.isOk()) {
+                LOG(ERROR) << "sensor event queue died: " << res.description();
+                break;
+            }
+            if (res == Result::OK) {
+                sensorEnabled = enabled;
+            } else {
+                LOG(ERROR) << "failed to " << (enabled ? "enable" : "disable") << " sensor";
+            }
         }
-
-        Return<Result> res = enabled
-                ? mQueue->enableSensor(mSensorHandle, 20000 /* sample period */, 0 /* latency */)
-                : mQueue->disableSensor(mSensorHandle);
-        if (!res.isOk()) {
-            LOG(ERROR) << "sensor event queue died: " << res.description();
-            break;
-        }
-        if (res != Result::OK) {
-            LOG(ERROR) << "failed to " << (enabled ? "enable" : "disable") << " sensor";
-            continue;
-        }
-        sensorEnabled = enabled;
+        if (!waitForEvent(pollfds)) break;
     }
 
-    for (const auto& pfd : pollfds) {
-        close(pfd.fd);
+    for (size_t i = 0; i < gestureCount; ++i) {
+        close(pollfds[i].fd);
     }
 }

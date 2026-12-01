@@ -49,7 +49,6 @@ on boot
     chmod 0700 /sys/bus/platform/devices/soc:fingerprint_fpc/power_cfg
     chmod 0700 /sys/bus/platform/devices/soc:fingerprint_fpc/power_ctrl
     chmod 0700 /sys/bus/platform/devices/soc:fingerprint_fpc/screen
-    chmod 0666 /dev/input/event2
     chown system system /sys/bus/platform/devices/soc:xiaomi_fingerprint/intr2
     chmod 0666 /sys/bus/platform/devices/soc:xiaomi_fingerprint/intr2
 

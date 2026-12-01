@@ -17,6 +17,7 @@ import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.RemoteException;
 import android.util.Log;
 
@@ -26,7 +27,7 @@ public class ThermalService extends Service {
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private ThermalUtils mThermalUtils;
-    private boolean mScreenOn = true;
+    private boolean mScreenOn;
     private String mForegroundApp = "";
 
     private final BroadcastReceiver mScreenReceiver = new BroadcastReceiver() {
@@ -55,6 +56,8 @@ public class ThermalService extends Service {
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(mScreenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
 
+        mScreenOn = getSystemService(PowerManager.class).isInteractive();
+        if (!mScreenOn) update();
         try {
             ActivityTaskManager.getService().registerTaskStackListener(mTaskListener);
         } catch (RemoteException e) {

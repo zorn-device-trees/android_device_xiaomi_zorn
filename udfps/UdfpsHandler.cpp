@@ -11,14 +11,15 @@
 #include <android-base/properties.h>
 #include <android-base/unique_fd.h>
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <atomic>
+#include <bitset>
 #include <chrono>
-#include <fstream>
 #include <thread>
 
-#include <display/drm/mi_disp.h>
+#include "DisplayEvent.h"
 #include <linux/xiaomi_touch.h>
 
 #include "UdfpsHandler.h"
@@ -42,37 +43,6 @@
 using ::aidl::android::hardware::biometrics::fingerprint::AcquiredInfo;
 
 namespace {
-
-static std::shared_ptr<disp_event_resp> parseDispEvent(int fd) {
-    disp_event header;
-    ssize_t headerSize = read(fd, &header, sizeof(header));
-    if (headerSize < sizeof(header)) {
-        LOG(ERROR) << "unexpected display event header size: " << headerSize;
-        return nullptr;
-    }
-
-    std::shared_ptr<disp_event_resp> response(static_cast<disp_event_resp*>(malloc(header.length)),
-                                              free);
-    if (!response) {
-        LOG(ERROR) << "failed to allocate memory for display event response";
-        return nullptr;
-    }
-    response->base = header;
-
-    int dataLength = response->base.length - sizeof(response->base);
-    if (dataLength < 0) {
-        LOG(ERROR) << "invalid data length: " << response->base.length;
-        return nullptr;
-    }
-
-    ssize_t dataSize = read(fd, &response->data, dataLength);
-    if (dataSize < dataLength) {
-        LOG(ERROR) << "unexpected display event data size: " << dataSize;
-        return nullptr;
-    }
-
-    return response;
-}
 
 struct disp_base displayBasePrimary = {
         .flag = 0,
@@ -113,27 +83,22 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
             };
 
             while (true) {
-                int rc = poll(&dispEventPoll, 1, -1);
+                int rc = TEMP_FAILURE_RETRY(poll(&dispEventPoll, 1, -1));
                 if (rc < 0) {
                     LOG(ERROR) << "failed to poll " << DISP_FEATURE_PATH << ", err: " << rc;
-                    continue;
+                    return;
                 }
 
-                std::shared_ptr<disp_event_resp> response = parseDispEvent(fd.get());
-                if (!response) {
-                    continue;
+                if (!(dispEventPoll.revents & POLLIN)) {
+                    LOG(ERROR) << "Display event fd unavailable: " << dispEventPoll.revents;
+                    return;
                 }
+                auto value = xiaomi::readDisplayEvent(fd.get(), MI_DISP_EVENT_FOD);
+                if (!value) return;
+                LOG(DEBUG) << "received data: " << std::bitset<8>(*value);
 
-                if (response->base.type != MI_DISP_EVENT_FOD) {
-                    LOG(ERROR) << "unexpected display event: " << response->base.type;
-                    continue;
-                }
-
-                int value = response->data[0];
-                LOG(DEBUG) << "received data: " << std::bitset<8>(value);
-
-                bool localHbmUiReady = value & LOCAL_HBM_UI_READY;
-                bool requestLowBrightnessCapture = value & FOD_LOW_BRIGHTNESS_CAPTURE;
+                bool localHbmUiReady = *value & LOCAL_HBM_UI_READY;
+                bool requestLowBrightnessCapture = *value & FOD_LOW_BRIGHTNESS_CAPTURE;
 
                 mDevice->extCmd(mDevice, COMMAND_NIT,
                                 localHbmUiReady

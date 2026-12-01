@@ -29,5 +29,6 @@ cc_binary {
 
     header_libs: [
         "generated_kernel_headers",
+        "zorn_display_event_headers",
     ],
 }

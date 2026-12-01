@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+cc_library_headers {
+    name: "zorn_display_event_headers",
+    vendor: true,
+    export_include_dirs: ["include"],
+}

@@ -55,11 +55,18 @@ void vendor_load_properties() {
     set_ro_build_prop("device", "zorn");
 
     if (region == "CN") { // Redmi K80
+        set_ro_build_prop("brand", "Redmi");
         set_ro_build_prop("model", "24117RK2CC");
         set_ro_build_prop("name", "zorn");
+        set_build_prop("ro.product.marketname", "Redmi K80");
+        set_build_prop("ro.product.mod_device", "zorn");
+        set_build_prop("ro.miui.build.region", "cn");
     } else { // POCO F7 Pro
         set_ro_build_prop("model", "24117RK2CG");
         set_ro_build_prop("name", "zorn_global");
+        set_build_prop("ro.product.marketname", "POCO F7 Pro");
+        set_build_prop("ro.product.mod_device", "zorn_global");
+        set_build_prop("ro.miui.build.region", "global");
     }
 
     set_build_prop("ro.boot.hardware.revision", "zorn");
