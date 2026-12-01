@@ -85,6 +85,8 @@ void NonUiNotifier::notify() {
         return;
     }
 
+    // A newly created event queue has no enabled sensors.
+    bool sensorEnabled = false;
     while (mActive) {
         int rc = poll(pollfds.data(), pollfds.size(), -1);
         if (rc < 0) {
@@ -93,29 +95,28 @@ void NonUiNotifier::notify() {
         }
 
         bool enabled = false;
-        for (size_t i = 0; i < pollfds.size(); ++i) {
-            enabled = enabled || readBool(pollfds[i].fd);
-        }
-        if (enabled) {
-            Return<Result> res =
-                    mQueue->enableSensor(mSensorHandle, 20000 /* sample period */, 0 /* latency */);
-            if (!res.isOk()) {
-                LOG(ERROR) << "sensor event queue died: " << res.description();
-                break;
-            }
-            if (res != Result::OK) {
-                LOG(ERROR) << "failed to enable sensor";
-            }
-        } else {
-            Return<Result> res = mQueue->disableSensor(mSensorHandle);
-            if (!res.isOk()) {
-                LOG(ERROR) << "sensor event queue died: " << res.description();
-                break;
-            }
-            if (res != Result::OK) {
-                LOG(DEBUG) << "failed to disable sensor";
+        for (const auto& pfd : pollfds) {
+            // Reading acknowledges POLLPRI, even if another gesture is already enabled.
+            if (readBool(pfd.fd)) {
+                enabled = true;
             }
         }
+        if (enabled == sensorEnabled) {
+            continue;
+        }
+
+        Return<Result> res = enabled
+                ? mQueue->enableSensor(mSensorHandle, 20000 /* sample period */, 0 /* latency */)
+                : mQueue->disableSensor(mSensorHandle);
+        if (!res.isOk()) {
+            LOG(ERROR) << "sensor event queue died: " << res.description();
+            break;
+        }
+        if (res != Result::OK) {
+            LOG(ERROR) << "failed to " << (enabled ? "enable" : "disable") << " sensor";
+            continue;
+        }
+        sensorEnabled = enabled;
     }
 
     for (const auto& pfd : pollfds) {

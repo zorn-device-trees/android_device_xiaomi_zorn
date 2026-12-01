@@ -52,6 +52,7 @@ public class ThermalSettingsFragment extends SettingsBasePreferenceFragment
     private MainSwitchPreference mSwitch;
     private PreferenceCategory mApps;
     private CharSequence[] mProfileNames;
+    private boolean mLoadingApps;
 
     private static final class AppInfo {
         String packageName;
@@ -85,7 +86,7 @@ public class ThermalSettingsFragment extends SettingsBasePreferenceFragment
     @Override
     public void onResume() {
         super.onResume();
-        loadApps();
+        if (mThermalUtils.isEnabled()) loadApps();
     }
 
     @Override
@@ -101,6 +102,7 @@ public class ThermalSettingsFragment extends SettingsBasePreferenceFragment
             boolean enabled = (Boolean) newValue;
             mThermalUtils.setEnabled(enabled);
             mApps.setVisible(enabled);
+            if (enabled) loadApps();
             return true;
         }
 
@@ -112,6 +114,8 @@ public class ThermalSettingsFragment extends SettingsBasePreferenceFragment
     }
 
     private void loadApps() {
+        if (mLoadingApps) return;
+        mLoadingApps = true;
         final Context context = requireContext().getApplicationContext();
         final ThermalUtils utils = mThermalUtils;
         final int iconSize = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
@@ -119,7 +123,8 @@ public class ThermalSettingsFragment extends SettingsBasePreferenceFragment
         mExecutor.execute(() -> {
             List<AppInfo> apps = queryLauncherApps(context, utils, iconSize);
             mHandler.post(() -> {
-                if (isAdded()) populate(apps);
+                mLoadingApps = false;
+                if (isResumed() && mThermalUtils.isEnabled()) populate(apps);
             });
         });
     }

@@ -13,6 +13,8 @@
 
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <atomic>
+#include <chrono>
 #include <fstream>
 #include <thread>
 
@@ -143,7 +145,7 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
     }
 
     void onFingerDown(uint32_t x, uint32_t y, float /*minor*/, float /*major*/) {
-        if (mAuthSuccess) return;
+        if (std::chrono::steady_clock::now() < mIgnoreFingerDownUntil.load()) return;
         LOG(DEBUG) << __func__ << "x: " << x << ", y: " << y;
 
         mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_X, x);
@@ -208,12 +210,9 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
     }
 
     void onAuthenticationSucceeded() {
-        mAuthSuccess = true;
+        mIgnoreFingerDownUntil.store(std::chrono::steady_clock::now() +
+                                     std::chrono::milliseconds(500));
         onFingerUp();
-        std::thread([this]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            mAuthSuccess = false;
-        }).detach();
     }
 
     void onAuthenticationFailed() { onFingerUp(); }
@@ -222,7 +221,8 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
     fingerprint_device_t* mDevice;
     android::base::unique_fd disp_fd_;
     android::base::unique_fd touch_fd_;
-    bool mAuthSuccess = false;
+    std::atomic<std::chrono::steady_clock::time_point> mIgnoreFingerDownUntil{
+            std::chrono::steady_clock::time_point::min()};
 };
 
 static UdfpsHandler* create() {

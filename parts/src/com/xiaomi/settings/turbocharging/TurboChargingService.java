@@ -53,17 +53,16 @@ public class TurboChargingService extends Service
     // Resume 2 degrees C below the cutoff (values are tenths of a degree).
     static final int HYSTERESIS = 20;
 
-    /** Read by the settings screen, written from the main and polling threads. */
+    /** Updated by battery and preference callbacks on the main thread. */
     static volatile boolean sHot;
 
     private HandlerThread mPollThread;
     private Handler mPollHandler;
     private SharedPreferences mPrefs;
 
-    // Receiver and preference callbacks run on the main thread; the poller only reads these.
     private boolean mPlugged;
-    private volatile int mTemperature;
-    private volatile boolean mPolling;
+    private int mTemperature;
+    private boolean mPolling;
     // Bumped on every start/stop so a poll already in flight cannot keep the loop alive.
     private volatile int mPollGeneration;
     private boolean mSportModeSet;
@@ -143,21 +142,19 @@ public class TurboChargingService extends Service
         boolean active = isEnabled(mPrefs) && mPlugged;
         if (active) {
             updateHot();
-            setSportMode(mPrefs.getBoolean(PREF_SPORT_MODE, false) && !sHot);
-            startPolling();
-            if (sHot) {
-                // Don't wait for the next poll: with the screen off the device may suspend
-                // first, and mi_thermald won't rewrite the limit until its target changes.
-                mPollHandler.postAtFrontOfQueue(this::restoreThermalLimit);
-            }
         } else {
-            stopPolling();
-            setSportMode(false);
             sHot = false;
         }
+        boolean enforce = active && !sHot;
+        if (enforce) {
+            startPolling();
+        } else {
+            stopPolling();
+        }
+        setSportMode(enforce && mPrefs.getBoolean(PREF_SPORT_MODE, false));
     }
 
-    private synchronized void updateHot() {
+    private void updateHot() {
         int limit = getTempLimit(this, mPrefs);
         if (mTemperature >= limit) {
             if (!sHot) Log.i(TAG, "Battery at " + mTemperature + ", pausing");
@@ -169,11 +166,6 @@ public class TurboChargingService extends Service
     }
 
     private void enforceFloor() {
-        updateHot();
-        if (sHot) {
-            restoreThermalLimit();
-            return;
-        }
         long floor = getFloor(this, mPrefs);
         long current = FileUtils.readLong(FCC_NODE, -1);
         if (current >= 0 && current < floor) {
@@ -213,7 +205,7 @@ public class TurboChargingService extends Service
     }
 
     private void poll(int generation) {
-        if (generation != mPollGeneration) return;
+        if (generation != mPollGeneration || sHot) return;
         enforceFloor();
         mPollHandler.postDelayed(() -> poll(generation), POLL_INTERVAL_MS);
     }
@@ -224,7 +216,8 @@ public class TurboChargingService extends Service
         mPolling = false;
         mPollGeneration++;
         mPollHandler.removeCallbacksAndMessages(null);
-        mPollHandler.post(this::restoreThermalLimit);
+        // Restore immediately after any in-flight write, before the next charging session.
+        mPollHandler.postAtFrontOfQueue(this::restoreThermalLimit);
     }
 
     private void setSportMode(boolean enabled) {

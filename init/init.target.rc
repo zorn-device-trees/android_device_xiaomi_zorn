@@ -62,7 +62,6 @@
 
 import /vendor/etc/init/hw/init.qti.kernel.rc
 import /vendor/etc/init/hw/init.batterysecret.rc
-import /vendor/etc/init/hw/init.charge_logger.rc
 import /vendor/etc/init/hw/init.mi_thermald.rc
 import /vendor/etc/init/hw/init.xiaomi.rc
 
@@ -491,10 +490,6 @@ service vendor.per_proxy /vendor/bin/pm-proxy
 #    group system wakelock
 #    disabled
 
-service vendor.mdm_launcher /vendor/bin/sh /vendor/bin/init.mdm.sh
-    class core
-    oneshot
-
 on property:init.svc.vendor.per_mgr=running
     start vendor.per_proxy
 
@@ -533,12 +528,6 @@ service vendor.nv_mac /vendor/bin/nv_mac
 on early-boot && property:persist.vendor.pcie.boot_option=*
     write /sys/bus/platform/devices/1c00000.qcom,pcie/debug/boot_option ${persist.vendor.pcie.boot_option}
     write /sys/bus/platform/devices/1c08000.qcom,pcie/debug/boot_option ${persist.vendor.pcie.boot_option}
-
-service fatal_err_check /vendor/bin/check_fatal_err.sh
-    class late_start
-    user root
-    group root
-    oneshot
 
 on property:vendor.bluetooth.startwdsdaemon=true
     start vendor.bt_wdsdaemon
@@ -580,11 +569,6 @@ on property:vendor.hardware.wlan.runsniffer.circular=stop
 on property:vendor.hardware.wlan.runsniffer.circular=start
     start vendor.sniffer.circular
 
-service ufs_ffu_service /vendor/bin/sh /vendor/bin/ufs_ffu.sh
-    class core
-    user root
-    oneshot
-
 service mi-serial-sh /vendor/odm/bin/init.mi.serial.sh
      class late_start
      user root
@@ -613,9 +597,6 @@ on post-fs && property:ro.product.device=muyu
 
 on post-fs && property:ro.product.device=uke
     start mi-factory_id-sh
-
-on property:sys.boot_completed=1
-    start ufs_ffu_service
 
 # add sniffer and tcpdump output
 service vendor.tcpdump /vendor/bin/tcpdump -i any -W 3 -C 5 -s 134 -w /data/vendor/wlan_logs/tcpdump.pcap -Z system
