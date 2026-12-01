@@ -9,6 +9,10 @@ $(call inherit-product, hardware/qcom-caf/common/common.mk)
 # Virtual A/B
 $(call inherit-product, $(SRC_TARGET_DIR)/product/virtual_ab_ota/vabc_features.mk)
 
+# Backuptool restores addon.d files through writable target snapshots.
+# Generate OTAs with kernel snapshots because snapuserd rejects those writes.
+PRODUCT_VIRTUAL_AB_COMPRESSION := false
+
 AB_OTA_POSTINSTALL_CONFIG += \
     RUN_POSTINSTALL_system=true \
     POSTINSTALL_PATH_system=system/bin/otapreopt_script \
@@ -24,8 +28,6 @@ AB_OTA_POSTINSTALL_CONFIG += \
 PRODUCT_PACKAGES += \
     checkpoint_gc \
     otapreopt_script
-
-PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4
 
 # AAPT
 PRODUCT_AAPT_CONFIG := normal

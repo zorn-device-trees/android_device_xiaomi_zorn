@@ -53,6 +53,10 @@ PRODUCT_SOONG_NAMESPACES += \
 # Pineapple platform configuration
 $(call inherit-product, device/xiaomi/zorn/pineapple.mk)
 
+# Touchscreen gestures
+PRODUCT_PACKAGES += \
+    vendor.lineage.touch-service.zorn
+
 # Vibrator
 PRODUCT_COPY_FILES += \
     vendor/qcom/opensource/vibrator/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
