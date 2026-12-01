@@ -3,6 +3,10 @@ on early-boot
     chmod 0664 /sys/bus/platform/devices/soc:xiaomi_fingerprint/fingerdown
 
 on boot
+    # The charger sport mode is a class attribute and has no device uevent.
+    chown system system /sys/class/qcom-battery/sport_mode
+    chmod 0660 /sys/class/qcom-battery/sport_mode
+
     # Xiaomi touch
     chown system system /dev/xiaomi-touch
     chmod 0660 /dev/xiaomi-touch
