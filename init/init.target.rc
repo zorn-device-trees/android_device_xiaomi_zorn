@@ -66,7 +66,6 @@ import /vendor/etc/init/hw/init.mi_thermald.rc
 import /vendor/etc/init/hw/init.xiaomi.rc
 
 on early-init
-    write /proc/sys/kernel/printk_devkmsg ratelimited
     export MEMTAG_OPTIONS off
     export ADSP_LIBRARY_PATH /odm/lib/rfsa/adsp;/vendor/lib/rfsa/adsp/;/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp
     # set tcp_mtu_probing to 1
@@ -75,8 +74,6 @@ on early-init
 on init
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
-    chown system system /sys/devices/platform/soc/1d84000.ufshc/auto_hibern8
-    chmod 0660 /sys/devices/platform/soc/1d84000.ufshc/auto_hibern8
     start logd
     mkdir /dev/cpuctl/general
     copy_per_line /dev/cpuctl/tasks /dev/cpuctl/general/tasks
@@ -118,11 +115,6 @@ on fs
     mount vfat /dev/block/bootdevice/by-name/logfs /dev/logfs noatime umask=006,uid=1000,gid=1000
     mount ext4 /dev/block/bootdevice/by-name/rescue /mnt/rescue noatime
     restorecon_recursive /mnt/rescue
-
-on post-fs
-    #Execute virtualization manager
-    enable vendor.qvirtservice_rs
-    start  vendor.qvirtservice_rs
 
 on late-fs
     wait_for_prop hwservicemanager.ready true
@@ -457,7 +449,6 @@ on charger
     chown system system /sys/class/backlight/panel1-backlight/brightness
     write /sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled n
     write /sys/bus/platform/devices/1d84000.ufshc/clkscale_enable 1
-    write /sys/bus/platform/devices/1d84000.ufshc/auto_hibern8 5000
     write /sys/bus/platform/devices/1d84000.ufshc/clkgate_enable 1
 
 #service vendor.lowi /vendor/bin/sscrpcd
@@ -648,11 +639,6 @@ on property:ro.product.device=muyu && property:ro.vendor.ril.oem.sno=*
     setprop ro.ril.oem.sno ${ro.vendor.ril.oem.sno}
 on property:ro.product.device=muyu && property:ro.vendor.ril.oem.psno=*
     setprop ro.ril.oem.psno ${ro.vendor.ril.oem.psno}
-
-#for online boot cpu
-on property:sys.boot_completed=1
-    wait /sys/class/thermal/thermal_message/boot_complete
-    write /sys/class/thermal/thermal_message/boot_complete 2
 
 service gnss_service /odm/bin/hw/android.hardware.gnss-aidl-service-qti
     interface aidl android.hardware.gnss.IGnss/default

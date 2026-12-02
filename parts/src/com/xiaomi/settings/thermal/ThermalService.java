@@ -21,12 +21,16 @@ import android.os.PowerManager;
 import android.os.RemoteException;
 import android.util.Log;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /** Applies the foreground app's thermal profile, and the default one while the screen is off. */
 public class ThermalService extends Service {
     private static final String TAG = "XiaomiPartsThermalService";
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean mTaskStackUpdatePending = new AtomicBoolean();
     private ThermalUtils mThermalUtils;
+    private boolean mDestroyed;
     private boolean mScreenOn;
     private String mForegroundApp = "";
 
@@ -41,8 +45,12 @@ public class ThermalService extends Service {
     private final TaskStackListener mTaskListener = new TaskStackListener() {
         @Override
         public void onTaskStackChanged() {
-            // Binder thread: hop to the main thread before touching state.
-            mHandler.post(ThermalService.this::onTaskStackChangedLocked);
+            if (mTaskStackUpdatePending.compareAndSet(false, true)) {
+                mHandler.post(() -> {
+                    mTaskStackUpdatePending.set(false);
+                    updateForegroundApp();
+                });
+            }
         }
     };
 
@@ -63,7 +71,7 @@ public class ThermalService extends Service {
         } catch (RemoteException e) {
             Log.e(TAG, "Failed to register task stack listener", e);
         }
-        onTaskStackChangedLocked();
+        updateForegroundApp();
     }
 
     @Override
@@ -73,6 +81,7 @@ public class ThermalService extends Service {
 
     @Override
     public void onDestroy() {
+        mDestroyed = true;
         unregisterReceiver(mScreenReceiver);
         try {
             ActivityTaskManager.getService().unregisterTaskStackListener(mTaskListener);
@@ -88,7 +97,8 @@ public class ThermalService extends Service {
         return null;
     }
 
-    private void onTaskStackChangedLocked() {
+    private void updateForegroundApp() {
+        if (mDestroyed) return;
         try {
             ActivityTaskManager.RootTaskInfo info =
                     ActivityTaskManager.getService().getFocusedRootTaskInfo();

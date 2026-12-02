@@ -106,8 +106,45 @@ blob_fixups: blob_fixups_user_type = {
         'vendor/etc/media_codecs_pinaepple_vendor.xml'
     ): blob_fixup()
         .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', ''),
+    'vendor/etc/init/hw/init.qcom.rc': blob_fixup()
+        # The UFS driver handles the qcom,broken-ahit-wa workaround internally.
+        .regex_replace(
+            r'(?m)^(?:[ \t]*#[ \t]*(?:Disable|Enable) UFS auto_hibern8[^\r\n]*\r?\n)?'
+            r'[ \t]*write /sys/bus/platform/devices/1d84000\.ufshc/auto_hibern8 (?:0|5000)[ \t]*\r?\n',
+            '',
+        )
+        .regex_replace(
+            r'(?m)^[ \t]*# Load WIGIG platform driver\r?\n'
+            r'[ \t]*exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules msm_11ad_proxy\r?\n',
+            '',
+        ),
+    'vendor/etc/init/hw/init.qti.kernel.rc': blob_fixup()
+        # These services reference scripts that zorn does not ship.
+        .regex_replace(
+            r'(?m)^on init\r?\n    start vendor-early_eth\r?\n    start memory-boot\r?\n\r?\n',
+            '',
+        )
+        .regex_replace(
+            r'(?m)^service (?:vendor-early_eth|memory-boot) /vendor/bin/sh [^\r\n]+\r?\n'
+            r'(?:[ \t]+[^\r\n]+\r?\n)*(?:\r?\n)?',
+            '',
+        )
+        .regex_replace(r'(\r?\n)(?:\r?\n)+\Z', r'\1'),
+    'vendor/etc/init/vendor.qti.diag_userdebug.rc': blob_fixup()
+        .regex_replace(
+            r'(?m)^service qti-debug-early-boot-diag /vendor/bin/sh /vendor/bin/vendor\.qti\.diag\.sh\r?\n'
+            r'(?:[ \t]+[^\r\n]+\r?\n)*\r?\n'
+            r'on property:vendor\.all\.modules\.ready=1\r?\n    start qti-debug-early-boot-diag\r?\n\r?\n',
+            '',
+        ),
     'vendor/etc/perf/perfconfigstore.xml': blob_fixup()
         .regex_replace(r'(Name="vendor\.debug\.enable\.memperfd"\s+Value=")true"', r'\1false"'),
+    (
+        'vendor/etc/perf/perfboostselection.xml',
+        'vendor/etc/perf/perfboostsconfig.xml',
+    ): blob_fixup()
+        # This kernel has no WALT sched_roottg_control interface.
+        .regex_replace(r'(?i),\s*0x5fc08000,\s*0x3\b', ''),
     'vendor/lib64/vendor.libdpmframework.so': blob_fixup()
         .add_needed('libhidlbase_shim.so')
         .add_needed('libbinder_shim.so'),

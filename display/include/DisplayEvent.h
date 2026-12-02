@@ -11,28 +11,29 @@
 
 namespace xiaomi {
 
-// Each fd subscribes to one event type. The zorn display driver sends a
-// 32-bit value for both power and FOD events and supports split reads.
+// Each fd subscribes to one event type. The zorn driver delivers a header
+// followed by a 32-bit value for both power and FOD events.
 inline std::optional<uint32_t> readDisplayEvent(int fd, uint32_t expectedType) {
-    disp_event header;
-    const ssize_t headerSize = TEMP_FAILURE_RETRY(read(fd, &header, sizeof(header)));
-    if (headerSize != static_cast<ssize_t>(sizeof(header))) {
-        LOG(ERROR) << "Failed to read display event header";
+    struct {
+        disp_event header;
+        uint32_t value;
+    } event;
+    static_assert(sizeof(event) == sizeof(disp_event) + sizeof(uint32_t));
+    const ssize_t size = TEMP_FAILURE_RETRY(read(fd, &event, sizeof(event)));
+    if (size < 0) {
+        PLOG(ERROR) << "Failed to read display event";
         return std::nullopt;
     }
-
-    uint32_t value;
-    if (header.type != expectedType || header.length != sizeof(header) + sizeof(value)) {
-        LOG(ERROR) << "Unexpected display event type " << header.type << ", length "
-                   << header.length;
+    if (size != static_cast<ssize_t>(sizeof(event))) {
+        LOG(ERROR) << "Incomplete display event: " << size << " bytes";
         return std::nullopt;
     }
-    const ssize_t payloadSize = TEMP_FAILURE_RETRY(read(fd, &value, sizeof(value)));
-    if (payloadSize != static_cast<ssize_t>(sizeof(value))) {
-        LOG(ERROR) << "Failed to read display event payload";
+    if (event.header.type != expectedType || event.header.length != sizeof(event)) {
+        LOG(ERROR) << "Unexpected display event type " << event.header.type << ", length "
+                   << event.header.length;
         return std::nullopt;
     }
-    return value;
+    return event.value;
 }
 
 }  // namespace xiaomi

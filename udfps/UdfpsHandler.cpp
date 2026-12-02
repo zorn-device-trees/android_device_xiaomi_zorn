@@ -13,6 +13,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <atomic>
 #include <bitset>
@@ -53,16 +54,29 @@ struct disp_base displayBasePrimary = {
 
 class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
   public:
+    ~XiaomiSM8650UdfpsHandler() override {
+        if (!mEventThread.joinable()) return;
+        if (TEMP_FAILURE_RETRY(eventfd_write(mStopFd.get(), 1)) < 0) {
+            PLOG(ERROR) << "Failed to signal FOD event listener";
+        }
+        mEventThread.join();
+    }
+
     void init(fingerprint_device_t* device) {
         mDevice = device;
         disp_fd_ = android::base::unique_fd(open(DISP_FEATURE_PATH, O_RDWR));
         touch_fd_ = android::base::unique_fd(open(TOUCH_DEV_PATH, O_RDWR));
 
-        // Thread to listen for fod ui changes
-        std::thread([this]() {
-            android::base::unique_fd fd(open(DISP_FEATURE_PATH, O_RDWR));
+        mStopFd.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
+        if (mStopFd.get() < 0) {
+            PLOG(ERROR) << "Failed to create FOD listener stop fd";
+            return;
+        }
+
+        mEventThread = std::thread([this]() {
+            android::base::unique_fd fd(open(DISP_FEATURE_PATH, O_RDWR | O_CLOEXEC | O_NONBLOCK));
             if (fd < 0) {
-                LOG(ERROR) << "failed to open " << DISP_FEATURE_PATH << " , err: " << fd;
+                PLOG(ERROR) << "Failed to open " << DISP_FEATURE_PATH;
                 return;
             }
 
@@ -76,21 +90,20 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
                 return;
             }
 
-            struct pollfd dispEventPoll = {
-                    .fd = fd.get(),
-                    .events = POLLIN,
-                    .revents = 0,
+            struct pollfd fds[] = {
+                    {fd.get(), POLLIN, 0},
+                    {mStopFd.get(), POLLIN, 0},
             };
 
             while (true) {
-                int rc = TEMP_FAILURE_RETRY(poll(&dispEventPoll, 1, -1));
-                if (rc < 0) {
-                    LOG(ERROR) << "failed to poll " << DISP_FEATURE_PATH << ", err: " << rc;
+                if (TEMP_FAILURE_RETRY(poll(fds, 2, -1)) < 0) {
+                    PLOG(ERROR) << "Failed to poll " << DISP_FEATURE_PATH;
                     return;
                 }
+                if (fds[1].revents) return;
 
-                if (!(dispEventPoll.revents & POLLIN)) {
-                    LOG(ERROR) << "Display event fd unavailable: " << dispEventPoll.revents;
+                if (!(fds[0].revents & POLLIN)) {
+                    LOG(ERROR) << "Display event fd unavailable: " << fds[0].revents;
                     return;
                 }
                 auto value = xiaomi::readDisplayEvent(fd.get(), MI_DISP_EVENT_FOD);
@@ -106,7 +119,7 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
                                                                        : TARGET_BRIGHTNESS_1000NIT)
                                         : TARGET_BRIGHTNESS_OFF);
             }
-        }).detach();
+        });
     }
 
     void onFingerDown(uint32_t x, uint32_t y, float /*minor*/, float /*major*/) {
@@ -186,6 +199,8 @@ class XiaomiSM8650UdfpsHandler : public UdfpsHandler {
     fingerprint_device_t* mDevice;
     android::base::unique_fd disp_fd_;
     android::base::unique_fd touch_fd_;
+    android::base::unique_fd mStopFd;
+    std::thread mEventThread;
     std::atomic<std::chrono::steady_clock::time_point> mIgnoreFingerDownUntil{
             std::chrono::steady_clock::time_point::min()};
 };
