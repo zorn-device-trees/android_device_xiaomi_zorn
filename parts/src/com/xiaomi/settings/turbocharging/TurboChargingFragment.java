@@ -69,22 +69,23 @@ public class TurboChargingFragment extends SettingsBasePreferenceFragment {
         SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
         Intent battery = context.registerReceiver(null,
                 new IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED);
-        boolean plugged = battery != null
-                && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
-        int temp = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) : 0;
+        boolean charging = battery != null && TurboChargingService.isCharging(battery);
+        // The broadcast can lag by up to a degree, so prefer the value the service acts on.
+        long temp = FileUtils.readLong(TurboChargingService.TEMP_NODE, battery != null
+                ? battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) : 0);
         String tempText = String.format(Locale.getDefault(), "%.1f °C", temp / 10f);
 
         if (!TurboChargingService.isEnabled(prefs)) {
             mStatus.setTitle(R.string.turbo_status_disabled);
-        } else if (!plugged) {
+        } else if (!charging) {
             mStatus.setTitle(R.string.turbo_status_idle);
-        } else if (TurboChargingService.sHot) {
-            mStatus.setTitle(getString(R.string.turbo_status_hot, tempText));
         } else {
             long fcc = FileUtils.readLong(TurboChargingService.FCC_NODE, -1);
             String fccText = fcc < 0 ? "?"
                     : String.format(Locale.getDefault(), "%.1f A", fcc / 1000000f);
-            mStatus.setTitle(getString(R.string.turbo_status_active, fccText, tempText));
+            mStatus.setTitle(getString(TurboChargingService.sLimiting
+                    ? R.string.turbo_status_limiting : R.string.turbo_status_active,
+                    fccText, tempText));
         }
     }
 }

@@ -26,12 +26,12 @@
     <string name="turbo_summary">Raise the thermal charging current limit</string>
     <string name="turbo_enable">Use turbo charging</string>
     <string name="turbo_current_title">Charging current floor</string>
-    <string name="turbo_temp_title">Battery temperature cutoff</string>
+    <string name="turbo_temp_title">Battery temperature limit</string>
     <string name="turbo_sport_mode_title">Sport mode</string>
     <string name="turbo_sport_mode_summary">Set the Xiaomi charger sport mode flag while plugged in</string>
-    <string name="turbo_footer">While charging, the thermal daemon lowers the charging current as the phone warms up. Turbo charging keeps the current at or above the selected value until the battery reaches the cutoff temperature, then hands control back to the thermal daemon. The phone will run warmer while charging.</string>
-    <string name="turbo_status_idle">Not charging</string>
+    <string name="turbo_footer">While charging, the thermal daemon lowers the charging current as the phone warms up. Turbo charging keeps the current at or above the selected value while the battery is cool, and reduces it over the last 3 °C before the temperature limit. At the limit, charging slows down until the battery cools. Only heat from charging can be controlled: games and other heavy use can still push the battery above the limit. The phone will run warmer while charging and stays awake until charging finishes.</string>
+    <string name="turbo_status_idle">Not charging, or battery full</string>
     <string name="turbo_status_active">Active: %1$s current limit, battery %2$s</string>
-    <string name="turbo_status_hot">Paused: battery %1$s is above the cutoff</string>
+    <string name="turbo_status_limiting">Slowed to hold temperature: %1$s current limit, battery %2$s</string>
     <string name="turbo_status_disabled">Off: the thermal daemon controls the current</string>
 </resources>
